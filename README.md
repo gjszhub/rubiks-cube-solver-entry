@@ -22,6 +22,9 @@ MAKEFUN_INPUT_DIR=<kit>/practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 - **NOT submitted** — below the 820,000 submit bar (top-50 needs ~800k+; top live
   843,270). The two-phase approach is exhausted at this depth:
   - D1=12 polish adds 0 on top of 6-view D1=11; D1=12 single-view is 662,198.
+  - 6-view D1=12 reaches 745,064 but takes 183 s — over the 60 s wall, so it
+    cannot be submitted as-is (a timeout scores 0). Its gains are concentrated
+    in 3 cubes/views (i002 id+inv 19→17, i003 rz 18→16, i007 rz+inv 20→19).
   - D1=13 enumeration alone costs >300M nodes (>15 s per view) — infeasible.
   - Symmetry pruning of phase-1 was tried and is INVALID (a symmetry maps the
     starting cube S to a different cube s(S); empirically returned null for 4/10
