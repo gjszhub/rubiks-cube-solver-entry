@@ -47,10 +47,14 @@ function solvePhase2(urtodf, urftodlf, frtobr, parity, lastFace, maxLen, budget)
 
 /**
  * Solve one cube (already in view coords). Returns {moves, nodes, best} or {moves:null}.
- * nodeBudget: total nodes for this view (phase-1 enumeration + phase-2 attempts).
+ * enumBudget: max nodes for the phase-1 enumeration (a cap here still leaves
+ *   the phase-2 budget intact, so a capped enumeration can still solve).
+ * p2Budget: max nodes for all phase-2 attempts in this view.
  * D1: max phase-1 depth enumerated.
+ * orderMoves: when true, explore phase-1 moves in dist1-reducing order, so a
+ * node-capped enumeration still reaches the most promising arrivals first.
  */
-export function solveView(cube, { nodeBudget = 8_000_000, D1 = 11, attemptCap = Infinity } = {}) {
+export function solveView(cube, { enumBudget = 8_000_000, p2Budget = 8_000_000, D1 = 11, attemptCap = Infinity, orderMoves = false } = {}) {
   initTables();
   const c0 = phase1Coords(cube);
   const path = new Int8Array(16);
@@ -83,15 +87,44 @@ export function solveView(cube, { nodeBudget = 8_000_000, D1 = 11, attemptCap = 
   // the canonical representative of a phase-1 prefix solves s(S), not S; empirically
   // it returned null for 4/10 practice cubes. The 16 symmetries are still valid as
   // VIEWS (conjugate the cube, solve, conjugate back) — see views.mjs.
+  const ordVal = new Int8Array(18);
+  const ordMove = new Int8Array(18);
+  const flipT = T.flip, twistT = T.twist, sliceN = T.sliceNext;
   (function rec(depth, togo, flip, twist, slice, last) {
-    if (++nodes > nodeBudget) return;
-    if (dist1of(flip, twist, slice) === 0 && depth > 0) record(depth);
+    if (++nodes > enumBudget) return;
+    const d1 = dist1of(flip, twist, slice);
+    if (d1 === 0 && depth > 0) record(depth);
     if (togo === 0) return;
-    if (dist1of(flip, twist, slice) > togo) return;
-    for (const m of NEXT1[last]) {
+    if (d1 > togo) return;
+    const cands = NEXT1[last];
+    if (orderMoves) {
+      let n = 0;
+      for (let k = 0; k < cands.length; k++) {
+        const m = cands[k];
+        ordMove[n] = m;
+        ordVal[n] = dist1of(flipT[flip * 18 + m], twistT[twist * 18 + m], sliceN[slice * 18 + m]);
+        n++;
+      }
+      for (let i = 1; i < n; i++) {
+        const mv = ordMove[i], vv = ordVal[i];
+        let j = i - 1;
+        while (j >= 0 && (ordVal[j] > vv || (ordVal[j] === vv && ordMove[j] > mv))) {
+          ordMove[j + 1] = ordMove[j]; ordVal[j + 1] = ordVal[j]; j--;
+        }
+        ordMove[j + 1] = mv; ordVal[j + 1] = vv;
+      }
+      for (let k = 0; k < n; k++) {
+        const m = ordMove[k];
+        path[depth] = m;
+        rec(depth + 1, togo - 1, flipT[flip * 18 + m], twistT[twist * 18 + m], sliceN[slice * 18 + m], (m / 3) | 0);
+        if (nodes > enumBudget) return;
+      }
+      return;
+    }
+    for (const m of cands) {
       path[depth] = m;
-      rec(depth + 1, togo - 1, T.flip[flip * 18 + m], T.twist[twist * 18 + m], (T.FRtoBR[slice * 24 * 18 + m] / 24) | 0, (m / 3) | 0);
-      if (nodes > nodeBudget) return;
+      rec(depth + 1, togo - 1, flipT[flip * 18 + m], twistT[twist * 18 + m], sliceN[slice * 18 + m], (m / 3) | 0);
+      if (nodes > enumBudget) return;
     }
   })(0, D1, c0.flip, c0.twist, c0.slice, 6);
   if (dist1of(c0.flip, c0.twist, c0.slice) === 0) record(0); // already in G1
@@ -100,7 +133,7 @@ export function solveView(cube, { nodeBudget = 8_000_000, D1 = 11, attemptCap = 
   arrivals.sort((a, b) => (a.d1 + a.d2min) - (b.d1 + b.d2min) || a.d2min - b.d2min);
   const seen = new Set();
   const budget = { nodes: 0 };
-  const phase2Budget = Math.max(0, nodeBudget - nodes);
+  const phase2Budget = p2Budget;
   for (const a of arrivals) {
     if (a.d1 + a.d2min >= bestLen) break; // sorted: nothing later can beat best
     const dk = a.d1 + '|' + a.key;

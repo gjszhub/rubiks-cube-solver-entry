@@ -237,6 +237,42 @@ function pruningTable(size, moves, next) {
   return table;
 }
 
+/** Joint (flip,twist) pruning table (min2phase-style): 2048*2187 entries, the exact
+ *  distance in the (flip,twist) product graph. It strengthens dist1 beyond
+ *  max(sliceFlip, sliceTwist): strictly larger on ~26% of states, which cuts
+ *  phase-1 enumeration ~3.4x (measured 30 Nov: D1=12 23.6M -> 7.1M nodes).
+ *  Frontier BFS; builds in ~0.7 s. */
+function buildFlipTwist() {
+  const size = N_FLIP * N_TWIST;
+  const tab = new Uint8Array(size).fill(255);
+  tab[0] = 0;
+  let frontier = new Int32Array(size);
+  let fLen = 1;
+  frontier[0] = 0;
+  let done = 1;
+  for (let depth = 0; done < size; depth++) {
+    const next = new Int32Array(size);
+    let nLen = 0;
+    for (let fi = 0; fi < fLen; fi++) {
+      const s = frontier[fi];
+      const flip = (s / N_TWIST) | 0;
+      const twist = s % N_TWIST;
+      const fBase = flip * 18, tBase = twist * 18;
+      for (let m = 0; m < 18; m++) {
+        const j = T.flip[fBase + m] * N_TWIST + T.twist[tBase + m];
+        if (tab[j] === 255) {
+          tab[j] = depth + 1;
+          done++;
+          next[nLen++] = j;
+        }
+      }
+    }
+    frontier = next;
+    fLen = nLen;
+  }
+  return tab;
+}
+
 /** Builds every table once. */
 export function initTables() {
   if (T.ready) return;
@@ -290,12 +326,17 @@ export function initTables() {
     const c = ((i / 2 / N_SLICE2) | 0);
     return (T.URtoDF[c * 18 + m] * N_SLICE2 + T.FRtoBR[slice * 18 + m]) * 2 + PARITY_MOVE[parity][m];
   });
+  // sliceNext[slice*18+m]: the slice coordinate after move m (avoids a
+  // multiply+divide per phase-1 node in the hot DFS loop).
+  T.sliceNext = new Int16Array(N_SLICE1 * 18);
+  for (let s = 0; s < N_SLICE1; s++) for (let m = 0; m < 18; m++) T.sliceNext[s * 18 + m] = (T.FRtoBR[s * 24 * 18 + m] / 24) | 0;
+  T.flipTwist = buildFlipTwist();
   T.ready = true;
 }
 
 // ---------------------------------------------------------------- the search (removed: see search.mjs)
 
 export { T, COORD, NEXT1, NEXT2, MOVES2, PARITY_MOVE, IN_MOVES2, N_TWIST, N_FLIP, N_FRtoBR, N_SLICE1, N_SLICE2, N_URFtoDLF, N_URtoDF, N_URtoUL, N_UBtoDF, N_PARITY, cornerParity };
-export const dist1of = (flip, twist, slice) => Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice]);
+export const dist1of = (flip, twist, slice) => Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice], T.flipTwist[flip * N_TWIST + twist]);
 export const dist2of = (urtodf, urftodlf, frtobr, parity) =>
   Math.max(T.sliceURtoDFParity[(N_SLICE2 * urtodf + frtobr) * 2 + parity], T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity]);
